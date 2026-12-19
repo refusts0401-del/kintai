@@ -73,6 +73,8 @@
     var why = 'この端末では使えません';
     var pos = new Promise(function (ok) {
       if (!navigator.geolocation) return ok(null);
+      // 許可を聞く画面に答えがないと下の timeout は働かないので、20秒で見切って出勤簿へ反映する
+      setTimeout(function () { why = '位置情報の許可に答えがありませんでした'; ok(null); }, 20000);
       navigator.geolocation.getCurrentPosition(function (p) { ok(p.coords); }, function (e) { why = e.code === 1 ? '位置情報が許可されていません' : '電波や端末の設定を確認してください'; ok(null); },
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
     });
