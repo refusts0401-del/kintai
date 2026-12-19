@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>打刻</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="打刻">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'; connect-src https://script.google.com https://script.googleusercontent.com; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<style>
+  body { font-family: sans-serif; margin: 0; padding: 24px 16px; text-align: center; color: #222; background: #fff; }
+  h1 { font-size: 22px; margin: 0 0 8px; }
+  #times { font-size: 18px; min-height: 28px; margin: 12px 0; }
+  button { display: block; width: 100%; max-width: 420px; margin: 16px auto; padding: 28px 0; font-size: 28px;
+           font-weight: bold; border: 0; border-radius: 14px; color: #fff; }
+  #in { background: #1565c0; } #out { background: #b23c17; }
+  button:disabled { background: #d5d5d5 !important; color: #777; }
+  #msg { font-size: 18px; min-height: 28px; } #gps { color: #555; }
+  #forgot { color: #a11; font-weight: bold; }
+</style>
+</head>
+<body>
+  <h1 id="name">読み込み中…</h1>
+  <div id="forgot"></div>
+  <div id="times"></div>
+  <button id="in" disabled>出勤</button>
+  <button id="out" disabled>退勤</button>
+  <div id="msg" role="status"></div>
+  <p id="gps">位置は、ボタンを押した時だけ記録します。</p>
+<script>
+  var API = "https://script.google.com/macros/s/AKfycbwYvvdZ9yq_14NJS4S2IVlRXeMVyZA53Cpue11Aa1pUWv0GFCUXFBqxBQ_AJYbRNfOxJA/exec";
+  function keyIn(s) { return (/[#&]k=([0-9a-f]{64})(?![0-9a-z])/.exec(s) || [])[1] || ''; }
+  var key = keyIn(location.hash);
+  try { if (key) localStorage.setItem('kintai_key', key); else key = localStorage.getItem('kintai_key') || ''; } catch (e) {}
+  window.onhashchange = function () { location.reload(); };
+  function $(id) { return document.getElementById(id); }
+  function show(s) {
+    $('name').textContent = s.name + ' さん';
+    $('in').disabled = !s.canIn;
+    $('out').disabled = !s.canOut;
+    $('times').textContent = (s.inTime ? '出勤 ' + s.inTime : '') + (s.outTime ? '　退勤 ' + s.outTime : '');
+    $('forgot').textContent = s.forgot ? s.forgot + ' の退勤が押されていません。社長に連絡してください。' : '';
+  }
+  var busy = false;
+  function call(fn, args) {
+    var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 60000);
+    return fetch(API, { method: 'POST', body: JSON.stringify({ fn: fn, key: key, args: args || [] }), signal: stop.signal, credentials: 'omit', cache: 'no-store' })
+      .then(function (r) { return r.json(); }, function () { throw new Error('通信できませんでした。電波を確認してください'); })
+      .then(function (r) { if (!r.ok) throw new Error(r.error); return r.value; })
+      .finally(function () { clearTimeout(t); });
+  }
+  function load() {
+    return call('getState').then(show, function (e) {
+      $('name').textContent = '開けませんでした'; $('msg').textContent = e.message;
+    });
+  }
+  // 出勤簿へ反映（失敗しても夜に反映される）
+  function sync() { call('syncMe').catch(function () {}); }
+  function press(kind) {
+    busy = true;
+    $('in').disabled = $('out').disabled = true;
+    $('msg').textContent = '記録しています…';
+    // 位置の取得を待つと時刻が遅れるので、打刻を先に送る
+    var why = 'この端末では使えません';
+    var pos = new Promise(function (ok) {
+      if (!navigator.geolocation) return ok(null);
+      navigator.geolocation.getCurrentPosition(function (p) { ok(p.coords); }, function (e) { why = e.code === 1 ? '位置情報が許可されていません' : '電波や端末の設定を確認してください'; ok(null); },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+    });
+    call('punch', [kind]).then(function (r) {
+      show(r.state);
+      $('msg').textContent = (kind === 'in' ? '出勤' : '退勤') + 'を記録しました';
+      $('gps').textContent = '位置を確認しています…';
+      return pos.then(function (c) {
+        if (!c) { $('gps').textContent = '位置は取れませんでした：' + why + '（打刻は記録済みです）'; return; }
+        return call('attachLocation', [r.id, kind, c.latitude, c.longitude, c.accuracy]).catch(function () { return false; }).then(function (ok) {
+          $('gps').textContent = ok ? '位置も記録しました（誤差 約' + Math.round(c.accuracy) + 'm）' : '位置は記録できませんでした（打刻は記録済みです）';
+        });
+      }).then(sync);
+    }, function (e) {
+      return load().then(function () { $('msg').textContent = '記録を確認してください：' + e.message; });
+    }).then(function () { busy = false; });
+  }
+  // 開いたままの画面に戻ってきた時は、今の状態を読み直す
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && !busy) { $('msg').textContent = ''; load(); }
+  });
+  $('in').onclick = function () { press('in'); };
+  $('out').onclick = function () { press('out'); };
+  load();
+</script>
+</body>
+</html>
