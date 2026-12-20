@@ -20,13 +20,15 @@
   #in { background: #1565c0; } #out { background: #b23c17; }
   button:disabled { background: #d5d5d5 !important; color: #777; }
   #msg { font-size: 18px; min-height: 28px; } #gps { color: #555; }
-  #forgot { color: #a11; font-weight: bold; }
+  #forgot, #bookng.ng { color: #a11; font-weight: bold; }
+  #times { white-space: pre-line; } #bookng { min-height: 22px; color: #555; }
 </style>
 </head>
 <body>
   <h1 id="name">読み込み中…</h1>
   <div id="forgot"></div>
   <div id="times"></div>
+  <div id="bookng"></div>
   <button id="in" disabled>出勤</button>
   <button id="out" disabled>退勤</button>
   <p id="guide"></p>
@@ -47,7 +49,15 @@
     $('name').textContent = s.name + ' さん';
     $('in').disabled = !s.canIn;
     $('out').disabled = !s.canOut;
-    $('times').textContent = s.office ? (s.list.length ? '今日の事務　' + s.list.join('、') : '') : (s.inTime ? '出勤 ' + s.inTime : '') + (s.outTime ? '　退勤 ' + s.outTime : '');
+    // 時刻は出勤簿の今日の行をそのまま出す。押した直後（まだ読んでいない時）だけ押した時刻を出す
+    var b = s.book, t = [], A = s.office ? '開始 ' : '出勤 ', Z = s.office ? '終了 ' : '退勤 ';
+    if (s.office && s.list.length) t.push('今日の事務　' + s.list.join('、'));
+    if (b && (b.in || b.out)) t.push('出勤簿　' + (b.in ? A + b.in : '') + (b.in && b.out ? '　' : '') + (b.out ? Z + b.out : ''));
+    else if ((b === undefined || s.bookNg === 'ng') && !s.office && s.inTime) t.push('押した時刻　' + A + s.inTime + (s.outTime ? '　' + Z + s.outTime : ''));
+    $('times').textContent = t.join('\n');
+    var ng = b === undefined ? '出勤簿に反映しています…' : s.bookNg === 'ng' ? '出勤簿に反映されていません。社長に連絡してください。'
+      : s.bookNg === 'err' ? '出勤簿を読み込めませんでした。社長に連絡してください。' : '';
+    $('bookng').textContent = ng; $('bookng').className = b === undefined ? '' : 'ng';
     $('forgot').textContent = s.forgot ? s.forgot + ' の' + OUT + 'が押されていません。社長に連絡してください。' : '';
   }
   var busy = false;
@@ -63,8 +73,8 @@
       $('name').textContent = '開けませんでした'; $('msg').textContent = e.message;
     });
   }
-  // 出勤簿へ反映（失敗しても夜に反映される）
-  function sync() { call('syncMe').catch(function () {}); }
+  // 出勤簿へ反映（失敗しても夜に反映される）→ 反映後の出勤簿を読み直して画面に出す
+  function sync() { return call('syncMe').catch(function () {}).then(load); }
   function press(kind) {
     busy = true;
     $('in').disabled = $('out').disabled = true;
@@ -96,6 +106,12 @@
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && !busy) { $('msg').textContent = ''; load(); }
   });
+  // 日付が変わったら読み直す（前の日の時刻を消す）
+  var day = new Date().toDateString();
+  setInterval(function () {
+    var d = new Date().toDateString();
+    if (d !== day && !document.hidden && !busy) { day = d; load(); }
+  }, 60000);
   $('in').onclick = function () { press('in'); };
   $('out').onclick = function () { press('out'); };
   load();
